@@ -1,6 +1,6 @@
-const CACHE_NAME = 'citadel-cache-v6';
+const CACHE_NAME = 'citadel-cache-v7';
 const urlsToCache = [
-  '/index.html',
+  '/',
   '/style.css',
   '/js.js',
   '/firebase.js',
@@ -22,6 +22,20 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  const requestUrl = new URL(event.request.url);
+  if (event.request.mode === 'navigate' && requestUrl.pathname === '/index.html') {
+    event.respondWith(
+      fetch(new URL('/', self.location.origin)).catch(async (error) => {
+        const cachedRoot = await caches.match('/');
+        if (cachedRoot) {
+          return cachedRoot;
+        }
+        throw error;
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request)
       .then((response) => {
