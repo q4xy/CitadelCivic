@@ -120,12 +120,13 @@
     </div>
 
     <script type="module">
-        import { db } from "./firebase.js";
-        import { collection, addDoc, serverTimestamp, query, orderBy, onSnapshot, doc, updateDoc } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+        import { db, ensureFirebaseAuthenticated } from "./firebase.js";
+        import { collection, addDoc, serverTimestamp, query, where, onSnapshot, updateDoc } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 
         let currentGPS = "Location Required";
         let currentCoordinates = null;
         let hasImage = false;
+        let locationRequestPending = false;
         let cameraStream = null;
         let aiModel = null;
         let firstSnapshot = true;
@@ -178,24 +179,39 @@
         };
 
         // ---------- GPS ----------
-        document.getElementById('btn-gps').addEventListener('click', () => {
+        document.getElementById('btn-gps').addEventListener('click', (event) => {
+            if (locationRequestPending) return;
+
+            locationRequestPending = true;
+            const locationButton = event.currentTarget;
             const locText = document.getElementById('location-text');
             locText.classList.remove('hidden');
             locText.innerText = "ACQUIRING SATELLITE LOCK...";
+            locationButton.disabled = true;
+
             if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(
-                    (position) => {
-                        currentCoordinates = { latitude: position.coords.latitude, longitude: position.coords.longitude };
-                        currentGPS = `${position.coords.latitude.toFixed(4)}° N, ${position.coords.longitude.toFixed(4)}° E`;
-                        locText.innerText = `📍 LOCKED: ${currentGPS}`;
-                        locText.classList.add('text-green-500');
-                    },
-                    (error) => {
-                        currentCoordinates = { latitude: 13.0827, longitude: 80.2707 };
-                        currentGPS = "13.0827° N, 80.2707° E";
-                        locText.innerText = `📍 MANUAL LOCK: ${currentGPS}`;
-                    }
-                );
+                setTimeout(() => {
+                    navigator.geolocation.getCurrentPosition(
+                        (position) => {
+                            currentCoordinates = { latitude: position.coords.latitude, longitude: position.coords.longitude };
+                            currentGPS = `${position.coords.latitude.toFixed(4)}° N, ${position.coords.longitude.toFixed(4)}° E`;
+                            locText.innerText = `📍 LOCKED: ${currentGPS}`;
+                            locText.classList.add('text-green-500');
+                            locationRequestPending = false;
+                            locationButton.disabled = false;
+                        },
+                        (error) => {
+                            currentCoordinates = { latitude: 13.0827, longitude: 80.2707 };
+                            currentGPS = "13.0827° N, 80.2707° E";
+                            locText.innerText = `📍 MANUAL LOCK: ${currentGPS}`;
+                            locationRequestPending = false;
+                            locationButton.disabled = false;
+                        }
+                    );
+                }, 0);
+            } else {
+                locationRequestPending = false;
+                locationButton.disabled = false;
             }
         });
 
@@ -244,14 +260,19 @@
                 // ---------- SUBMIT + AI VERIFY ----------
         window.executeDemoBypass = async function() {
             const desc = document.getElementById('issue-desc').value.trim();
+            const bypassButton = document.getElementById('btn-demo-bypass');
             if (!hasImage) {
                 alert("Protocol Error: Capture photo first.");
                 return;
             }
-            // Bypass logic
-            const canvas = document.getElementById('snapshot-canvas');
-            const base64Image = canvas.toDataURL('image/jpeg', 0.6);
-            savePostToFirebase(desc, "DEMO_BYPASS_VERIFIED", base64Image);
+            bypassButton.disabled = true;
+            bypassButton.innerText = "SAVING REPORT...";
+            requestAnimationFrame(() => {
+                savePostToFirebase(desc, "DEMO_BYPASS_VERIFIED").finally(() => {
+                    bypassButton.disabled = false;
+                    bypassButton.innerText = "Demo Bypass: Force Post";
+                });
+            });
         };
 
         document.getElementById('btn-submit').addEventListener('click', async () => {
@@ -300,8 +321,7 @@
                         progress.style.width = "100%";
                         progress.classList.replace('bg-red-500', 'bg-green-500');
 
-                        const base64Image = canvas.toDataURL('image/jpeg', 0.6);
-                        savePostToFirebase(desc, aiClass, base64Image);
+                        savePostToFirebase(desc, aiClass);
                     } else {
                         status.innerText = `AI REJECTED POST.\nCIVIC THREAT NOT DETECTED.`;
                         status.classList.replace('text-white', 'text-red-500');
@@ -315,20 +335,31 @@
             } catch (err) { status.innerText = "CLASSIFICATION FAILED."; }
         });
 
-        async function savePostToFirebase(description, aiDetection, liveImageData) {
+        async function savePostToFirebase(description, aiDetection) {
             const finalDescription = `${description}\n\n[SYSTEM LOG: Vision AI verified presence of ${aiDetection}]`;
             try {
-                await addDoc(collection(db, "reports"), {
+                const user = await ensureFirebaseAuthenticated();
+                const imageData = await canvasToJpegDataUrl(document.getElementById('snapshot-canvas'));
+                if (imageData.length > 700000) {
+                    throw new Error("Captured image is too large to save with this report. Retake the image and try again.");
+                }
+                const reportData = {
                     author: citizenName,
                     desc: finalDescription,
                     location: currentGPS,
                     ...(currentCoordinates || {}),
+                    imageData,
                     upvotes: 0,
                     status: 'OPEN',
-                    imageUrl: liveImageData,
-                    timestamp: serverTimestamp()
-                });
+                    createdAt: serverTimestamp(),
+                    reporterUid: user.uid
+                };
+                await addDoc(collection(db, "report"), reportData);
 
+                const status = document.getElementById('ai-status-text');
+                status.innerText = "REPORT SUBMITTED SUCCESSFULLY.";
+                status.classList.remove('text-red-500');
+                status.classList.add('text-green-400');
                 document.getElementById('issue-desc').value = '';
                 document.getElementById('issue-desc').placeholder = "Describe the issue — what's wrong, and how bad is it?";
                 hasImage = false;
@@ -339,7 +370,50 @@
                     document.getElementById('ai-progress-bar').style.width = "0%";
                     closeComposer();
                 }, 1500);
-            } catch (e) { console.error("Error adding document: ", e); }
+            } catch (error) {
+                console.error("Error saving report:", error);
+                const status = document.getElementById('ai-status-text');
+                status.innerText = firebaseErrorMessage(error, "Report submission");
+                status.classList.remove('text-white', 'text-green-400');
+                status.classList.add('text-red-500');
+            }
+        }
+
+        function canvasToJpegDataUrl(canvas) {
+            return new Promise((resolve, reject) => {
+                canvas.toBlob((blob) => {
+                    if (!blob) {
+                        reject(new Error("Could not encode the captured image."));
+                        return;
+                    }
+
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                        if (typeof reader.result !== "string") {
+                            reject(new Error("Could not read the encoded image."));
+                            return;
+                        }
+                        resolve(reader.result);
+                    };
+                    reader.onerror = () => reject(reader.error || new Error("Could not read the encoded image."));
+                    reader.readAsDataURL(blob);
+                }, "image/jpeg", 0.65);
+            });
+        }
+
+        function firebaseErrorMessage(error, operation) {
+            const code = error?.code || "";
+            const detail = error?.message || "Unknown error";
+            if (code.startsWith("auth/") || detail.startsWith("Firebase Authentication failed")) {
+                return `Firebase Auth failed: ${detail}`;
+            }
+            if (code === "permission-denied") {
+                return `Firestore permission denied: ${detail}`;
+            }
+            if (code === "unavailable" || code === "network-request-failed") {
+                return `Firebase network unavailable: ${detail}`;
+            }
+            return `${operation} failed: ${detail}`;
         }
 
         // ---------- BADGE DERIVATION ----------
@@ -398,9 +472,11 @@
         renderSkeletons();
 
         // ---------- FEED ENGINE ----------
-        const q = query(collection(db, "reports"), orderBy("timestamp", "desc"));
-
-        onSnapshot(q, (snapshot) => {
+        async function startReportFeed() {
+            try {
+                const user = await ensureFirebaseAuthenticated();
+                const q = query(collection(db, "report"), where("reporterUid", "==", user.uid));
+                onSnapshot(q, (snapshot) => {
             feedContainer.innerHTML = '';
             let delayCounter = 0;
 
@@ -415,9 +491,15 @@
                 return;
             }
 
-            snapshot.forEach((docSnap) => {
+            const orderedReports = snapshot.docs.slice().sort((left, right) => {
+                const leftTime = left.data().createdAt?.toMillis?.() || 0;
+                const rightTime = right.data().createdAt?.toMillis?.() || 0;
+                return rightTime - leftTime;
+            });
+            orderedReports.forEach((docSnap) => {
                 const data = docSnap.data();
                 const postId = docSnap.id;
+                const reportImage = data.imageData || data.imageUrl || '';
                 delayCounter++;
                 let delayClass = firstSnapshot ? (delayCounter > 5 ? 'delay-400' : `delay-${delayCounter * 100}`) : '';
 
@@ -447,7 +529,7 @@
                         </div>
 
                         <div class="${data.status === 'COMPLETED' ? 'relative grid grid-cols-2 gap-1 bg-emerald-950/10' : 'relative'}">
-                            ${data.status === 'COMPLETED' ? `<div><div class="py-1 text-center text-[8px] font-black text-slate-500">BEFORE</div><img src="${data.imageUrl}" class="w-full aspect-square object-cover" alt="Citizen report before repair" loading="lazy"></div><div><div class="py-1 text-center text-[8px] font-black text-emerald-500">AFTER</div><img src="${data.fixedImageUrl || data.imageUrl}" class="w-full aspect-square object-cover" alt="Worker repair after" loading="lazy"></div>` : `<img src="${data.imageUrl}" class="w-full aspect-square object-cover" alt="Reported issue" loading="lazy">`}
+                            ${data.status === 'COMPLETED' ? `<div><div class="py-1 text-center text-[8px] font-black text-slate-500">BEFORE</div><img src="${reportImage}" class="w-full aspect-square object-cover" alt="Citizen report before repair" loading="lazy" onerror="this.hidden=true"></div><div><div class="py-1 text-center text-[8px] font-black text-emerald-500">AFTER</div><img src="${data.fixedImageUrl || reportImage}" class="w-full aspect-square object-cover" alt="Worker repair after" loading="lazy" onerror="this.hidden=true"></div>` : `<img src="${reportImage}" class="w-full aspect-square object-cover" alt="Reported issue" loading="lazy" onerror="this.hidden=true">`}
                             <span class="absolute top-3 right-3 badge badge-emerald backdrop-blur-md">
                                 <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                                 AI Verified
@@ -478,7 +560,16 @@
                     </article>`;
             });
             firstSnapshot = false;
-        });
+                }, (error) => {
+                    console.error("Report feed listener failed:", error);
+                    feedContainer.textContent = firebaseErrorMessage(error, "Report feed");
+                });
+            } catch (error) {
+                console.error("Report feed authentication failed:", error);
+                feedContainer.textContent = firebaseErrorMessage(error, "Report feed");
+            }
+        }
+        startReportFeed();
 
         // ---------- RESTORED UPVOTE LOGIC & FIREBASE SYNC ----------
         window.upvotePost = async function(btn, docId, currentVotes) {
@@ -496,7 +587,7 @@
 
             try {
                 // UPDATE FIREBASE
-                await updateDoc(doc(db, "reports", docId), {
+                await updateDoc(doc(db, "report", docId), {
                     upvotes: Number(currentVotes) + 1
                 });
                 // LOCK SESSION MEMORY

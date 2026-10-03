@@ -26,7 +26,7 @@
 
         <div class="bg-zinc-100 dark:bg-zinc-900/80 backdrop-blur-md p-4 border-b border-zinc-200 dark:border-zinc-800 z-10 shadow-inner space-y-3">
             <label class="text-[10px] font-black text-zinc-500 uppercase tracking-widest mb-1 block">Active Worker Unit:</label>
-            <select id="current-worker-id" onchange="window.refreshWorkerFeed()" class="w-full bg-white dark:bg-black border border-zinc-300 dark:border-zinc-700 text-amber-600 dark:text-amber-500 text-sm font-bold rounded-lg p-2.5 outline-none focus:border-amber-500 transition-colors shadow-sm">
+            <select id="current-worker-id" onchange="window.setCurrentWorker(this.value)" class="w-full bg-white dark:bg-black border border-zinc-300 dark:border-zinc-700 text-amber-600 dark:text-amber-500 text-sm font-bold rounded-lg p-2.5 outline-none focus:border-amber-500 transition-colors shadow-sm">
                 <option value="1">Unit 1 (Alpha)</option>
                 <option value="2">Unit 2 (Beta)</option>
                 <option value="3">Unit 3 (Gamma)</option>
@@ -48,15 +48,39 @@
 
     <script type="module">
         import { db } from "./firebase.js";
-        import { collection, query, orderBy, onSnapshot, doc, updateDoc } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+        import { collection, query, where, onSnapshot, doc, updateDoc } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 
         const tasksContainer = document.getElementById('tasks-container');
         const workerLocationText = document.getElementById('worker-location-text');
         const locationBtn = document.getElementById('location-btn');
-        const q = query(collection(db, "reports"), orderBy("timestamp", "desc"));
-        
         let allTasks = [];
         let workerLocation = null;
+        let unsubscribeWorkerTasks = null;
+
+        function subscribeToWorkerTasks(workerId) {
+            if (unsubscribeWorkerTasks) unsubscribeWorkerTasks();
+            allTasks = [];
+
+            const workerQuery = query(
+                collection(db, "report"),
+                where("assignedTo", "==", workerId)
+            );
+
+            unsubscribeWorkerTasks = onSnapshot(workerQuery, (snapshot) => {
+                allTasks = snapshot.docs.map((docSnap) => ({
+                    id: docSnap.id,
+                    ...docSnap.data(),
+                })).sort((left, right) =>
+                    (right.createdAt?.toMillis?.() || 0) - (left.createdAt?.toMillis?.() || 0)
+                );
+                window.refreshWorkerFeed();
+            }, (error) => {
+                console.error("Worker report queue listener failed:", error);
+                tasksContainer.textContent = error?.code === 'permission-denied'
+                    ? 'Worker report access was denied by Firestore rules.'
+                    : `Could not load reports: ${error?.code || error?.message || 'Unknown error'}`;
+            });
+        }
 
         function toRadians(value) {
             return (value * Math.PI) / 180;
@@ -165,15 +189,12 @@
             document.getElementById('current-worker-id').value = savedWorkerId;
         }
 
-        addLocationListener();
+        window.setCurrentWorker = function(workerId) {
+            subscribeToWorkerTasks(workerId);
+        };
 
-        onSnapshot(q, (snapshot) => {
-            allTasks = [];
-            snapshot.forEach((docSnap) => {
-                allTasks.push({ id: docSnap.id, ...docSnap.data() });
-            });
-            window.refreshWorkerFeed();
-        });
+        addLocationListener();
+        subscribeToWorkerTasks(document.getElementById('current-worker-id').value);
 
         window.refreshWorkerFeed = function() {
             const activeId = document.getElementById('current-worker-id').value;
@@ -191,6 +212,12 @@
                     const trackingId = task.trackingId || `CIT-${new Date().getFullYear()}-${task.id.slice(-6).toUpperCase()}`;
                     const statusIndex = task.status === 'REPAIRING' ? 3 : 2;
                     const locationText = task.location || 'Location unavailable';
+                    const imageSource = task.imageData || task.imageUrl;
+                    const safeImageSource = typeof imageSource === 'string'
+                        && (/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(imageSource)
+                            || /^https?:\/\//i.test(imageSource))
+                        ? imageSource.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+                        : '';
                     let distanceText = 'Distance unavailable';
                     if (workerLocation && coordinates) {
                         const distanceMeters = getDistanceMeters(workerLocation.latitude, workerLocation.longitude, coordinates.latitude, coordinates.longitude);
@@ -205,12 +232,12 @@
                                       <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
                                       <span class="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span>
                                     </span>
-                                    PENDING
+                                    ${task.status}
                                 </span>
                                 <span class="text-[9px] font-mono text-zinc-500 dark:text-zinc-400">${distanceText}</span>
                             </div>
                             
-                            <img src="${task.imageUrl}" class="w-full h-32 object-cover opacity-80 grayscale" alt="Initial Issue">
+                            ${safeImageSource ? `<img src="${safeImageSource}" class="w-full h-32 object-cover opacity-80 grayscale" alt="Initial Issue" onerror="this.hidden=true">` : ''}
                             
                             <div class="p-4 space-y-3">
                                 <div class="flex items-center justify-between"><span class="text-[9px] font-mono text-blue-500">TRACKING ID: ${trackingId}</span><span class="text-[9px] font-black text-amber-600 uppercase">${task.status || 'ASSIGNED'}</span></div>
@@ -262,7 +289,7 @@
         }
 
         window.startTask = async function(id) {
-            await updateDoc(doc(db, "reports", id), { status: 'REPAIRING' });
+            await updateDoc(doc(db, "report", id), { status: 'REPAIRING' });
         };
 
         window.markCompleted = async function(id) {
@@ -274,8 +301,12 @@
             const file = fileInput.files[0];
 
             if (!file) {
-                try { await updateDoc(doc(db, "reports", id), { status: 'COMPLETED' }); }
-                catch (e) { console.error("Error resolving: ", e); }
+                try { await updateDoc(doc(db, "report", id), { status: 'COMPLETED' }); }
+                catch (error) {
+                    console.error("Error resolving report:", error);
+                    alert(`Report update failed: ${error?.code || error?.message || "Unknown error"}`);
+                    btn.disabled = false;
+                }
                 return;
             }
 
@@ -290,15 +321,14 @@
                     canvas.height = (400 * img.height) / img.width;
                     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-                    const compressedImageString = canvas.toDataURL('image/jpeg', 0.5);
-
                     try {
-                        await updateDoc(doc(db, "reports", id), {
-                            status: 'COMPLETED',
-                            fixedImageUrl: compressedImageString
+                        await updateDoc(doc(db, "report", id), {
+                            status: 'COMPLETED'
                         });
-                    } catch (e) {
+                    } catch (error) {
+                        console.error("Error resolving report:", error);
                         alert("Upload failed. Try a smaller image.");
+                        btn.disabled = false;
                     }
                 };
                 img.src = event.target.result;

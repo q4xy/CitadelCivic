@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
-import { getAuth } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
 import { getFirestore } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 
 // Replace these values with the Firebase web-app config from your new project.
@@ -19,3 +19,33 @@ if (Object.values(firebaseConfig).some(value => value.startsWith("PASTE_"))) {
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+
+let anonymousSignInPromise = null;
+
+export async function ensureFirebaseAuthenticated() {
+    await auth.authStateReady();
+
+    if (!auth.currentUser) {
+        if (!anonymousSignInPromise) {
+            anonymousSignInPromise = signInAnonymously(auth).finally(() => {
+                anonymousSignInPromise = null;
+            });
+        }
+        try {
+            await anonymousSignInPromise;
+        } catch (error) {
+            const code = error?.code || "unknown";
+            const message = error?.message || "No additional details were provided.";
+            throw new Error(
+                `Firebase Authentication failed (${code}): ${message} ` +
+                "Check that Anonymous sign-in is enabled in Firebase Console."
+            );
+        }
+    }
+
+    if (!auth.currentUser) {
+        throw new Error("Firebase authentication failed: no current user after sign-in.");
+    }
+
+    return auth.currentUser;
+}

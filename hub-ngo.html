@@ -56,7 +56,7 @@
 
     <!-- FIREBASE & LOGIC -->
     <script type="module">
-        import { db } from "./firebase.js";
+        import { db, ensureFirebaseAuthenticated } from "./firebase.js";
         import { collection, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 
         // Event Listener for dynamically handling the "Request to Join" buttons
@@ -71,9 +71,11 @@
                 btn.classList.add('animate-pulse', 'opacity-70', 'cursor-not-allowed');
                
                 try {
+                    const user = await ensureFirebaseAuthenticated();
                     // Send to Firebase
                     await addDoc(collection(db, "volunteer_requests"), {
                         citizenName: citizenName,
+                        ownerUid: user.uid,
                         ngoName: ngoName,
                         status: 'PENDING',
                         timestamp: serverTimestamp()
@@ -86,12 +88,27 @@
                     btn.disabled = true;
                 } catch(error) {
                     console.error("Firebase Error:", error);
-                    alert("Network Error: Could not reach Citadel Core.");
+                    alert(firebaseErrorMessage(error));
                     btn.innerText = "RETRY REQUEST";
                     btn.classList.remove('animate-pulse', 'opacity-70', 'cursor-not-allowed');
                 }
             }
         });
+
+        function firebaseErrorMessage(error) {
+            const code = error?.code || "";
+            const detail = error?.message || "Unknown Firebase error";
+            if (code.startsWith("auth/") || detail.startsWith("Firebase Authentication failed")) {
+                return `Firebase Auth failed: ${detail}`;
+            }
+            if (code === "permission-denied") {
+                return `Firestore permission denied: ${detail}`;
+            }
+            if (code === "unavailable" || code === "network-request-failed") {
+                return `Firebase network unavailable: ${detail}`;
+            }
+            return `Volunteer request failed: ${detail}`;
+        }
     </script>
 </body>
 </html>

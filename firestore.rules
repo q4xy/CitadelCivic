@@ -13,5 +13,90 @@ service cloud.firestore {
 
       allow read, update, delete: if false;
     }
+
+    match /volunteer_requests/{requestId} {
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasAll(['citizenName', 'ownerUid', 'ngoName', 'status', 'timestamp'])
+        && request.resource.data.keys().hasOnly(['citizenName', 'ownerUid', 'ngoName', 'status', 'timestamp'])
+        && request.resource.data.citizenName is string
+        && request.resource.data.citizenName.size() > 0
+        && request.resource.data.citizenName.size() <= 100
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ngoName in ['Green Earth Init', 'Urban Builders', 'Civic Educators']
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.timestamp == request.time;
+
+      allow read: if request.auth != null;
+
+      allow update: if request.auth != null
+        && resource.data.status == 'PENDING'
+        && request.resource.data.status in ['APPROVED', 'DENIED']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+
+      allow delete: if false;
+    }
+
+    match /report/{reportId} {
+      function validOptionalCoordinates() {
+        return (!('latitude' in request.resource.data)
+            || (request.resource.data.latitude is number
+              && request.resource.data.latitude >= -90
+              && request.resource.data.latitude <= 90))
+          && (!('longitude' in request.resource.data)
+            || (request.resource.data.longitude is number
+              && request.resource.data.longitude >= -180
+              && request.resource.data.longitude <= 180));
+      }
+
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasAll([
+          'author', 'desc', 'location', 'upvotes', 'status',
+          'createdAt', 'reporterUid'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'author', 'desc', 'location', 'latitude', 'longitude', 'imageData',
+          'upvotes', 'status', 'createdAt', 'reporterUid'
+        ])
+        && request.resource.data.author is string
+        && request.resource.data.author.size() > 0
+        && request.resource.data.author.size() <= 100
+        && request.resource.data.desc is string
+        && request.resource.data.desc.size() > 0
+        && request.resource.data.desc.size() <= 2000
+        && request.resource.data.location is string
+        && request.resource.data.location.size() <= 200
+        && (!('imageData' in request.resource.data)
+          || (request.resource.data.imageData is string
+            && request.resource.data.imageData.size() <= 700000
+            && request.resource.data.imageData.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$')))
+        && validOptionalCoordinates()
+        && request.resource.data.upvotes == 0
+        && request.resource.data.status == 'OPEN'
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+
+      allow read: if request.auth != null;
+
+      allow update: if request.auth != null
+        && (
+          (resource.data.reporterUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes'])
+            && request.resource.data.upvotes is int
+            && request.resource.data.upvotes == resource.data.upvotes + 1)
+          || (resource.data.status == 'OPEN'
+            && request.resource.data.status == 'ASSIGNED'
+            && request.resource.data.assignedTo in ['1', '2', '3', '4']
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'assignedTo']))
+          || (resource.data.assignedTo in ['1', '2', '3', '4']
+            && resource.data.status in ['ASSIGNED', 'REPAIRING']
+            && request.resource.data.status in ['REPAIRING', 'COMPLETED']
+            && request.resource.data.assignedTo == resource.data.assignedTo
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']))
+        );
+
+      allow delete: if request.auth != null
+        && resource.data.status == 'COMPLETED';
+    }
   }
 }

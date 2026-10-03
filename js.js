@@ -1,33 +1,9 @@
-import { auth, db } from "./firebase.js";
-import { signInAnonymously } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
+import { auth, db, ensureFirebaseAuthenticated } from "./firebase.js";
 import { collection, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
-
-let anonymousSignInPromise = null;
-
-async function ensureFirebaseAuthenticated() {
-    await auth.authStateReady();
-
-    if (!auth.currentUser) {
-        if (!anonymousSignInPromise) {
-            anonymousSignInPromise = signInAnonymously(auth)
-                .finally(() => {
-                    anonymousSignInPromise = null;
-                });
-        }
-        await anonymousSignInPromise;
-    }
-
-    const user = auth.currentUser;
-    if (!user) {
-        throw new Error("Firebase authentication failed: no current user after anonymous sign-in.");
-    }
-
-    console.info("Firebase auth user:", user.uid, "project:", auth.app.options.projectId);
-    return user;
-}
 
 async function recordSuccessfulLogin(name, role) {
     await ensureFirebaseAuthenticated();
+    console.info("Firebase auth user:", auth.currentUser.uid, "project:", auth.app.options.projectId);
 
     await Promise.race([
         addDoc(collection(db, "clearance_logs"), {

@@ -79,6 +79,9 @@
             snapshot.forEach((docSnap) => {
                 count++;
                 const req = docSnap.data();
+                const submittedAt = req.timestamp?.toDate
+                    ? req.timestamp.toDate().toLocaleString()
+                    : 'Timestamp unavailable';
                
                 // Get first two letters of name for the avatar bubble
                 const initials = req.citizenName ? req.citizenName.substring(0, 2).toUpperCase() : 'CT';
@@ -94,11 +97,12 @@
                                         <p class="text-[10px] text-slate-500 font-mono">Verified Citizen</p>
                                     </div>
                                 </div>
-                                <span class="text-[9px] bg-amber-100 dark:bg-amber-900/30 text-amber-600 font-black px-2 py-1 rounded uppercase">Pending</span>
+                                <span class="text-[9px] bg-amber-100 dark:bg-amber-900/30 text-amber-600 font-black px-2 py-1 rounded uppercase">${req.status}</span>
                             </div>
                             <p class="text-xs text-slate-600 dark:text-slate-400 mb-4 bg-slate-50 dark:bg-slate-900/50 p-3 rounded-lg border border-slate-100 dark:border-slate-800">
                                 Requested to join: <span class="font-bold text-emerald-600 dark:text-emerald-400">${req.ngoName}</span>
                             </p>
+                            <p class="text-[10px] text-slate-500 font-mono mb-4">Submitted: ${submittedAt}</p>
                         </div>
                         <div class="flex gap-2">
                             <button onclick="window.resolveRequest('${docSnap.id}', 'APPROVED')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-[10px] py-2.5 rounded uppercase tracking-widest transition-all btn-glow glow-emerald">Approve</button>
@@ -113,6 +117,12 @@
             // Show a message if there are no requests
             if (count === 0) {
                 requestGrid.innerHTML = `<div class="col-span-full py-10 text-slate-400 text-sm font-mono text-center border border-dashed border-slate-700 rounded-xl">NO PENDING VOLUNTEER REQUESTS IN QUEUE.</div>`;
+            }
+        }, (error) => {
+            console.error("Volunteer request queue listener failed:", error);
+            if (requestGrid) {
+                const detail = `Could not load volunteer requests: ${error?.code || error?.message || 'Unknown error'}`;
+                requestGrid.textContent = detail;
             }
         });
 
