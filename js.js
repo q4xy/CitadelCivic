@@ -21,18 +21,9 @@ function reportLoginLogError(error) {
     alert(`Login could not be recorded in Firestore: ${detail}`);
 }
 
-// --- EMAILJS SETUP ---
-// Ensure EmailJS script is loaded in your HTML before this runs
-if(typeof emailjs !== 'undefined') {
-    emailjs.init("ceClqJFyzptwWHfJb");
-} else {
-    console.warn("EmailJS not loaded. OTP emails will fail.");
-}
-
 // --- STATE VARIABLES ---
 let selectedRole = 'citizen';
-let currentGeneratedToken = 0;
-let countdownInterval = null;
+let authenticatedUsername = '';
 let livenessStage = 'calibrating';
 let videoStream = null;
 let canvasAnimationId = null;
@@ -53,10 +44,10 @@ window.switchRole = function(role) {
    
     // Stop any active camera streams if switching away
     window.stopWebcamStream();
-    clearInterval(countdownInterval);
-   
-    if(document.getElementById('otp-error-msg')) document.getElementById('otp-error-msg').classList.add('hidden');
-    if(document.getElementById('admin-error-text')) document.getElementById('admin-error-text').classList.add('hidden');
+    const dialog = document.getElementById('credential-dialog');
+    if (dialog?.open) dialog.close();
+    document.getElementById('credential-error-text')?.classList.add('hidden');
+    document.getElementById('admin-error-text')?.classList.add('hidden');
 
     // 1. Swap Tailwind Classes for the Tabs
     const structures = ['citizen', 'official', 'worker', 'ngo'];
@@ -73,78 +64,97 @@ window.switchRole = function(role) {
     });
 
     // 2. Hide all panels initially
-    const panels = ['panel-intake', 'panel-otp', 'panel-biometric', 'panel-admin', 'panel-success'];
+    const panels = ['panel-intake', 'panel-biometric', 'panel-admin'];
     panels.forEach(p => {
         const el = document.getElementById(p);
         if (el) el.classList.add('hidden');
     });
 
-    // 3. Show Worker Dropdown only for Workers
+    // 3. Show worker controls only for Workers
     const workerContainer = document.getElementById('worker-id-container');
-    if (workerContainer) {
-        if (role === 'worker') workerContainer.classList.remove('hidden');
-        else workerContainer.classList.add('hidden');
-    }
-
-    // 4. Show the correct intake panel
-    if (role === 'citizen' || role === 'worker') {
+    const credentialLauncher = document.getElementById('credential-login-launcher');
+    const qrPanel = document.getElementById('panel-qr-scanner');
+    if (role === 'worker') {
         document.getElementById('panel-intake').classList.remove('hidden');
-        if (role === 'worker') {
-            const nameField = document.getElementById('input-name')?.parentElement;
-            const emailField = document.getElementById('input-email')?.parentElement;
-            if (nameField) nameField.classList.add('hidden');
-            if (emailField) emailField.classList.add('hidden');
-            document.getElementById('panel-qr-scanner').classList.remove('hidden');
-            document.getElementById('qr-demo-status').innerHTML = '<span class="text-amber-400">DEMO QR LOGIN<br><span class="text-white/70 text-[10px]">Scan Worker ID to continue</span></span>';
-        } else {
-            const nameField = document.getElementById('input-name')?.parentElement;
-            const emailField = document.getElementById('input-email')?.parentElement;
-            if (nameField) nameField.classList.remove('hidden');
-            if (emailField) emailField.classList.remove('hidden');
-            document.getElementById('panel-qr-scanner').classList.add('hidden');
-        }
+        credentialLauncher.classList.add('hidden');
+        workerContainer.classList.remove('hidden');
+        qrPanel.classList.remove('hidden');
+        document.getElementById('qr-demo-status').innerHTML = '<span class="text-amber-400">DEMO QR LOGIN<br><span class="text-white/70 text-[10px]">Scan Worker ID to continue</span></span>';
+    } else if (role === 'citizen') {
+        document.getElementById('panel-intake').classList.remove('hidden');
+        credentialLauncher.classList.remove('hidden');
+        workerContainer.classList.add('hidden');
+        qrPanel.classList.add('hidden');
     } else {
         document.getElementById('panel-admin').classList.remove('hidden');
         document.getElementById('input-admin-pass').value = '';
     }
 };
 
-window.executeOtpGeneration = function() {
-    if (selectedRole === 'worker') {
-        window.initQrScanner();
-        return;
-    }
-    const name = document.getElementById('input-name').value.trim();
-    const email = document.getElementById('input-email').value.trim();
-   
-    if (!name || !email) {
-        alert('Identity declaration and Email fields required.');
+window.openCredentialModal = function() {
+    const dialog = document.getElementById('credential-dialog');
+    document.getElementById('input-username').value = 'citadel';
+    document.getElementById('input-password').value = '1234';
+    document.getElementById('input-password').type = 'password';
+    document.getElementById('toggle-password-visibility').textContent = 'Reveal';
+    document.getElementById('toggle-password-visibility').setAttribute('aria-pressed', 'false');
+    document.getElementById('credential-error-text').classList.add('hidden');
+    dialog.showModal();
+    document.getElementById('input-username').focus();
+};
+
+window.closeCredentialModal = function() {
+    document.getElementById('credential-dialog').close();
+};
+
+window.toggleCredentialPassword = function() {
+    const password = document.getElementById('input-password');
+    const toggle = document.getElementById('toggle-password-visibility');
+    const reveal = password.type === 'password';
+    password.type = reveal ? 'text' : 'password';
+    toggle.textContent = reveal ? 'Hide' : 'Reveal';
+    toggle.setAttribute('aria-pressed', String(reveal));
+};
+
+window.authenticateCredentials = function() {
+    const username = document.getElementById('input-username').value.trim();
+    const password = document.getElementById('input-password').value;
+    if (username !== 'citadel' || password !== '1234') {
+        document.getElementById('credential-error-text').classList.remove('hidden');
         return;
     }
 
+    authenticatedUsername = username;
+    document.getElementById('credential-dialog').close();
     document.getElementById('panel-intake').classList.add('hidden');
-    document.getElementById('panel-otp').classList.remove('hidden');
-    document.getElementById('input-otp-entry').value = '';
-    document.getElementById('debug-otp-value').innerText = "TRANSMITTING TO CORE...";
+    document.getElementById('panel-biometric').classList.remove('hidden');
+    window.initializeHardwareBiometricPipeline();
+};
 
-    currentGeneratedToken = Math.floor(100000 + Math.random() * 900000);
-   
-    if(typeof emailjs !== 'undefined') {
-        emailjs.send("service_0n79h3r", "template_7vlbqb8", {
-            to_name: name,
-            to_email: email,
-            otp_code: currentGeneratedToken
-        }).then(() => {
-            document.getElementById('debug-otp-value').innerText = "SECURELY TRANSMITTED TO MAIL NODE";
-        }).catch((err) => {
-            document.getElementById('debug-otp-value').innerText = "TRANSMISSION ERROR";
-            console.error("Transmission Error:", err);
-        });
+window.validateAdminClearanceKey = async function() {
+    const key = document.getElementById('input-admin-pass').value;
+    if (key === 'admin') {
+        const adminName = 'System Admin';
+        const workerId = document.getElementById('input-worker-id') ? document.getElementById('input-worker-id').value : '1';
+
+        sessionStorage.setItem('citadel_user_name', adminName);
+        sessionStorage.setItem('citadel_user_role', selectedRole);
+        sessionStorage.setItem('citadel_worker_id', workerId);
+
+        try {
+            await recordSuccessfulLogin(adminName, selectedRole);
+        } catch (error) {
+            reportLoginLogError(error);
+            return;
+        }
+
+        if (selectedRole === 'citizen') window.location.href = "dash-citizen.html";
+        else if (selectedRole === 'official') window.location.href = "dash-official.html";
+        else if (selectedRole === 'worker' || selectedRole === 'labourer') window.location.href = "dash-worker.html";
+        else if (selectedRole === 'ngo') window.location.href = "dash-ngo.html";
     } else {
-        document.getElementById('debug-otp-value').innerText = `DEV BYPASS CODE: ${currentGeneratedToken}`;
+        document.getElementById('admin-error-text').classList.remove('hidden');
     }
-   
-    window.startOtpTimerCountdown();
 };
 
 window.initQrScanner = function() {
@@ -179,35 +189,6 @@ window.initQrScanner = function() {
 window.cancelQrScanner = function() {
     if (selectedRole === 'worker') {
         document.getElementById('qr-demo-status').innerHTML = '<span class="text-amber-400">DEMO QR LOGIN<br><span class="text-white/70 text-[10px]">Scan Worker ID to continue</span></span>';
-    }
-};
-
-window.startOtpTimerCountdown = function() {
-    clearInterval(countdownInterval);
-    let timeRemaining = 120;
-    const display = document.getElementById('otp-timer');
-    countdownInterval = setInterval(() => {
-        let minutes = Math.floor(timeRemaining / 60);
-        let seconds = timeRemaining % 60;
-        display.innerText = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-        if (--timeRemaining < 0) {
-            clearInterval(countdownInterval);
-            currentGeneratedToken = 0;
-            display.innerText = "EXPIRED";
-        }
-    }, 1000);
-};
-
-window.verifyOtpToken = function() {
-    const entered = document.getElementById('input-otp-entry').value.trim();
-    if (entered === currentGeneratedToken.toString() && currentGeneratedToken !== 0) {
-        clearInterval(countdownInterval);
-        document.getElementById('otp-error-msg').classList.add('hidden');
-        document.getElementById('panel-otp').classList.add('hidden');
-        document.getElementById('panel-biometric').classList.remove('hidden');
-        window.initializeHardwareBiometricPipeline();
-    } else {
-        document.getElementById('otp-error-msg').classList.remove('hidden');
     }
 };
 
@@ -292,8 +273,8 @@ window.advanceBiometricChallenge = function() {
     setTimeout(async () => {
         window.stopWebcamStream();
 
-        const userName = document.getElementById('input-name').value.trim() || "Authorized Node";
-        const userEmail = document.getElementById('input-email').value.trim() || "classified@node.gov";
+        const userName = authenticatedUsername || "Authorized Node";
+        const userEmail = '';
         const workerId = document.getElementById('input-worker-id') ? document.getElementById('input-worker-id').value : '1';
        
         sessionStorage.setItem('citadel_user_name', userName);
@@ -317,32 +298,6 @@ window.advanceBiometricChallenge = function() {
         else if (selectedRole === 'ngo') window.location.href = "dash-ngo.html";
        
     }, 2000);
-};
-
-window.validateAdminClearanceKey = async function() {
-    const key = document.getElementById('input-admin-pass').value;
-    if (key === 'admin') {
-        const adminName = 'System Admin';
-        const workerId = document.getElementById('input-worker-id') ? document.getElementById('input-worker-id').value : '1';
-       
-        sessionStorage.setItem('citadel_user_name', adminName);
-        sessionStorage.setItem('citadel_user_role', selectedRole);
-        sessionStorage.setItem('citadel_worker_id', workerId);
-
-        try {
-            await recordSuccessfulLogin(adminName, selectedRole);
-        } catch (error) {
-            reportLoginLogError(error);
-            return;
-        }
-
-        if (selectedRole === 'citizen') window.location.href = "dash-citizen.html";
-        else if (selectedRole === 'official') window.location.href = "dash-official.html";
-        else if (selectedRole === 'worker' || selectedRole === 'labourer') window.location.href = "dash-worker.html";
-        else if (selectedRole === 'ngo') window.location.href = "dash-ngo.html";
-    } else {
-        document.getElementById('admin-error-text').classList.remove('hidden');
-    }
 };
 
 window.stopWebcamStream = function() {

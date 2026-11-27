@@ -10,7 +10,6 @@
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="./vision-command/vision-ui.css">
     
-    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
     <link rel="manifest" href="/manifest.webmanifest">
 </head>
 <body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans flex justify-center items-center min-h-screen transition-theme matrix-bg overflow-hidden p-4">
@@ -38,14 +37,19 @@
         </div>
 
         <div id="panel-intake" class="space-y-4 animate-enter delay-100">
-            <div class="space-y-1.5">
-                <label class="text-[10px] uppercase font-black text-slate-500 tracking-widest">Full Name</label>
-                <input type="text" id="input-name" placeholder="E.g., Aditya Desai" class="w-full bg-white/50 dark:bg-black/40 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm rounded-lg focus:ring-red-500 focus:border-red-500 block p-3 transition-colors backdrop-blur-sm">
-            </div>
-           
-            <div class="space-y-1.5">
-                <label class="text-[10px] uppercase font-black text-slate-500 tracking-widest">Email Node</label>
-                <input type="email" id="input-email" placeholder="citizen@node.com" class="w-full bg-white/50 dark:bg-black/40 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm rounded-lg focus:ring-red-500 focus:border-red-500 block p-3 transition-colors backdrop-blur-sm">
+            <div id="credential-login-launcher" class="space-y-4">
+                <p class="text-center text-xs text-slate-500 dark:text-slate-400">Tap either field to open your secure sign-in.</p>
+                <button type="button" onclick="openCredentialModal()" class="w-full flex items-center justify-between bg-white/50 dark:bg-black/40 border border-slate-300 dark:border-slate-700 text-left text-sm rounded-lg p-3 transition-colors hover:border-red-400">
+                    <span class="text-[10px] uppercase font-black tracking-widest text-slate-500">Username</span>
+                    <span class="text-xs text-slate-400">Tap to enter <span aria-hidden="true">→</span></span>
+                </button>
+                <button type="button" onclick="openCredentialModal()" class="w-full flex items-center justify-between bg-white/50 dark:bg-black/40 border border-slate-300 dark:border-slate-700 text-left text-sm rounded-lg p-3 transition-colors hover:border-red-400">
+                    <span class="text-[10px] uppercase font-black tracking-widest text-slate-500">Password</span>
+                    <span class="text-xs text-slate-400">Tap to enter <span aria-hidden="true">→</span></span>
+                </button>
+                <button type="button" onclick="openCredentialModal()" class="w-full text-white bg-red-600 hover:bg-red-700 font-black rounded-lg text-xs px-5 py-3.5 uppercase tracking-widest transition-all btn-glow glow-red shadow-lg border border-red-500/50">
+                    Sign in
+                </button>
             </div>
            
             <div id="worker-id-container" class="relative mt-4 hidden animate-enter">
@@ -70,27 +74,38 @@
             </div>
 
 
-            <button onclick="executeOtpGeneration()" class="w-full mt-4 text-white bg-red-600 hover:bg-red-700 font-black rounded-lg text-xs px-5 py-3.5 uppercase tracking-widest transition-all btn-glow glow-red shadow-lg border border-red-500/50">
-                Initialize Connection
-            </button>
         </div>
 
-        <div id="panel-otp" class="hidden space-y-4 animate-enter">
-            <div class="text-center p-4 bg-slate-100/50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 rounded-lg backdrop-blur-sm">
-                <p class="text-[10px] uppercase font-black text-slate-500 tracking-widest mb-2">Secure Handshake</p>
-                <p class="text-[9px] font-mono text-blue-600 dark:text-blue-400" id="debug-otp-value">TRANSMITTING...</p>
+        <dialog id="credential-dialog" class="credential-dialog w-[min(92vw,24rem)] p-0 rounded-2xl">
+            <div class="glass-panel p-6 rounded-2xl border border-white/20 dark:border-slate-700/50">
+                <div class="flex items-start justify-between mb-5">
+                    <div>
+                        <p class="text-[10px] uppercase font-black tracking-[0.2em] text-red-500">Welcome back</p>
+                        <h2 class="text-2xl font-black mt-1">Sign in <span aria-hidden="true">✨</span></h2>
+                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Enter your CITADEL credentials.</p>
+                    </div>
+                    <button type="button" onclick="closeCredentialModal()" aria-label="Close sign-in dialog" class="text-slate-400 hover:text-red-500 text-xl leading-none">×</button>
+                </div>
+                <form onsubmit="event.preventDefault(); authenticateCredentials()" class="space-y-4">
+                    <div class="space-y-1.5">
+                        <label for="input-username" class="text-[10px] uppercase font-black text-slate-500 tracking-widest">Username</label>
+                        <input type="text" id="input-username" autocomplete="username" required class="w-full bg-white/70 dark:bg-black/40 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm rounded-lg p-3">
+                    </div>
+                    <div class="space-y-1.5">
+                        <label for="input-password" class="text-[10px] uppercase font-black text-slate-500 tracking-widest">Password</label>
+                        <div class="flex gap-2">
+                            <input type="password" id="input-password" autocomplete="current-password" required class="min-w-0 flex-1 bg-white/70 dark:bg-black/40 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-sm rounded-lg p-3">
+                            <button type="button" id="toggle-password-visibility" onclick="toggleCredentialPassword()" aria-pressed="false" class="px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-red-400">Reveal</button>
+                        </div>
+                    </div>
+                    <p id="credential-error-text" role="alert" class="hidden text-red-500 text-xs font-bold">That username or password isn’t right. Try again.</p>
+                    <button type="submit" class="w-full text-white bg-red-600 hover:bg-red-700 font-black rounded-lg text-xs px-5 py-3.5 uppercase tracking-widest transition-all btn-glow glow-red shadow-lg">
+                        Continue
+                    </button>
+                    <button type="button" onclick="closeCredentialModal()" class="w-full text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">Maybe later</button>
+                </form>
             </div>
-            <input type="text" id="input-otp-entry" placeholder="6-DIGIT CODE" class="w-full bg-white/50 dark:bg-black/40 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-center text-lg tracking-[0.5em] font-black rounded-lg focus:ring-red-500 focus:border-red-500 block p-3 transition-colors">
-           
-            <div class="flex justify-between items-center text-xs">
-                <span class="text-slate-500 font-mono">LINK DECAY: <span id="otp-timer" class="text-red-500 font-black">02:00</span></span>
-            </div>
-            <p id="otp-error-msg" class="text-red-500 text-[10px] font-black uppercase text-center hidden">Invalid Code Signature.</p>
-           
-            <button onclick="verifyOtpToken()" class="w-full text-white bg-slate-900 dark:bg-white dark:text-slate-900 font-black rounded-lg text-xs px-5 py-3.5 uppercase tracking-widest transition-all btn-glow shadow-md">
-                Verify & Continue
-            </button>
-        </div>
+        </dialog>
 
         <div id="panel-biometric" class="hidden animate-enter">
             <div class="flex justify-between items-center mb-2">
@@ -131,20 +146,36 @@
                 <p class="text-[10px] uppercase font-black text-slate-600 dark:text-slate-400 tracking-widest">Restricted Sub-Network</p>
                 <p class="text-xs text-slate-500 mt-1 font-mono">Enter administrative clearance key.</p>
             </div>
-           
+
             <input type="password" id="input-admin-pass" placeholder="••••••••" class="w-full bg-white/50 dark:bg-black/40 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white text-center text-lg tracking-[0.5em] font-black rounded-lg focus:ring-blue-500 focus:border-blue-500 block p-3 transition-colors">
-            
+
             <p id="admin-error-text" class="text-red-500 text-[10px] font-black uppercase text-center hidden">Access Denied. Invalid Key.</p>
-            
+
             <button onclick="validateAdminClearanceKey()" class="w-full text-white bg-blue-600 hover:bg-blue-700 font-black rounded-lg text-xs px-5 py-3.5 uppercase tracking-widest transition-all btn-glow glow-blue shadow-lg border border-blue-500/50">
                 Authenticate
             </button>
         </div>
 
-  
     </div>
 
     <style>
+        .credential-dialog {
+            color: inherit;
+            background: transparent;
+            border: 0;
+            overflow: visible;
+        }
+        .credential-dialog::backdrop {
+            background: rgba(2, 6, 23, 0.72);
+            backdrop-filter: blur(6px);
+        }
+        .credential-dialog[open] {
+            animation: dialog-pop 180ms ease-out;
+        }
+        @keyframes dialog-pop {
+            from { opacity: 0; transform: translateY(8px) scale(0.97); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
         @keyframes scan {
             0% { top: 0; opacity: 0; }
             10% { opacity: 1; }
